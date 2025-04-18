@@ -11,9 +11,10 @@ export class DryRun implements TranslationService {
   }
 
   async translateStrings(strings: TString[]) {
-    console.log();
+    // Ignore empty strings for now
+    const nonEmptyStrings = strings.filter((str) => str && !!str.value.trim())
 
-    if (strings.length > 0) {
+    if (nonEmptyStrings.length > 0) {
       console.log(`├─┌── Translatable strings:`);
 
       for (const { key, value } of strings) {
