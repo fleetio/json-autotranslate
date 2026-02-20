@@ -30,6 +30,10 @@ commander
     '.',
   )
   .option(
+    '--exclude <exclude glob>',
+    'exclude files matching the given glob pattern',
+  )
+  .option(
     '--cache <cacheDir>',
     'set the cache directory',
     '.json-autotranslate-cache',
@@ -65,7 +69,7 @@ commander
   )
   .option(
     '--context <context>',
-    `set the context that is used by DeepL for translations`,
+    `set the context that is used by DeepL for translations, for OpenAI it's the path to a JSON file`,
   )
   .option('--list-services', `outputs a list of available services`)
   .option(
@@ -94,10 +98,15 @@ commander
     '--decode-escapes',
     'decodes escaped HTML entities like &#39; into normal UTF-8 characters',
   )
+  .option(
+    '-o, --overwrite',
+    'overwrite existing translations instead of skipping them',
+  )
   .parse(process.argv);
 
 const translate = async (
   inputDir: string = '.',
+  exclude: string | undefined = undefined,
   cacheDir: string = '.json-autotranslate-cache',
   sourceLang: string = 'en',
   deleteUnusedStrings = false,
@@ -112,6 +121,7 @@ const translate = async (
   glossariesDir?: string | boolean,
   appName?: string,
   context?: string,
+  overwrite: boolean = false,
 ) => {
   const workingDir = path.resolve(process.cwd(), inputDir);
   const resolvedCacheDir = path.resolve(process.cwd(), cacheDir);
@@ -145,6 +155,7 @@ const translate = async (
 
   const templateFiles = loadTranslations(
     templateFilePath,
+    exclude,
     fileType,
     withArrays,
   );
@@ -297,12 +308,14 @@ const translate = async (
       dirStructure,
       deleteUnusedStrings,
       withArrays,
+      overwrite,
     );
 
     switch (dirStructure) {
       case 'default':
         const existingFiles = loadTranslations(
           evaluateFilePath(workingDir, dirStructure, language),
+          exclude,
           fileType,
           withArrays,
         );
@@ -376,7 +389,7 @@ const translate = async (
       ncp(
         evaluateFilePath(workingDir, dirStructure, sourceLang),
         evaluateFilePath(resolvedCacheDir, dirStructure, sourceLang),
-        (err) => (err ? rej() : res(null)),
+        (err) => (err ? rej(err) : res(null)),
       ),
     );
     console.log(chalk`└── {green.bold Translation files have been cached.}`);
@@ -412,6 +425,7 @@ if (commander.listMatchers) {
 
 translate(
   commander.input,
+  commander.exclude,
   commander.cache,
   commander.sourceLanguage,
   commander.deleteUnusedStrings,
@@ -426,11 +440,18 @@ translate(
   commander.glossaries,
   commander.appName,
   commander.context,
-).catch((e: Error) => {
+  commander.overwrite,
+).catch((e: unknown) => {
   console.log();
   console.log(chalk.bgRed('An error has occurred:'));
-  console.log(chalk.bgRed(e.message));
-  console.log(chalk.bgRed(e.stack));
+  if (e instanceof Error) {
+    console.log(chalk.bgRed(e.message));
+    if (e.stack) {
+      console.log(chalk.bgRed(e.stack));
+    }
+  } else {
+    console.log(chalk.bgRed(String(e)));
+  }
   console.log();
   process.exit(1);
 });
@@ -445,6 +466,7 @@ function createTranslator(
   dirStructure: DirectoryStructure,
   deleteUnusedStrings: boolean,
   withArrays: boolean,
+  overwrite,
 ) {
   return async (
     sourceFile: TranslatableFile,
@@ -472,7 +494,14 @@ function createTranslator(
       : [];
     const templateStrings = Object.keys(sourceFile.content);
     const stringsToTranslate = templateStrings
-      .filter((key) => !existingKeys.includes(key) || cacheDiff.includes(key))
+      .filter(
+        (key) =>
+          overwrite ||
+          !existingKeys.includes(key) ||
+          cacheDiff.includes(key) ||
+          (typeof sourceFile.content[key] == 'string' &&
+            !destinationFile?.content[key]),
+      )
       .map((key) => ({
         key,
         value: sourceFile.type === 'key-based' ? sourceFile.content[key] : key,
